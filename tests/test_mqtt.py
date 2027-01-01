@@ -64,7 +64,8 @@ def _build_device_log_payload(
     state += _encode_varint((1 << 3) | 0) + _encode_varint(current_state)
     state += _encode_varint((2 << 3) | 0) + _encode_varint(process_type)
     state += _encode_varint((3 << 3) | 0) + _encode_varint(process_state)
-    state += _encode_varint((8 << 3) | 0) + _encode_varint(user_action)
+    state += _encode_varint((8 << 3) | 0) + _encode_varint(0)
+    state += _encode_varint((10 << 3) | 0) + _encode_varint(user_action)
 
     data = b""
     data += _encode_varint((1 << 3) | 0) + _encode_varint(device_timestamp_ms)
@@ -517,7 +518,8 @@ class TestDeviceLogFixtureParsing(unittest.TestCase):
         self.assertEqual(decoded.current_state, 1)
         self.assertEqual(decoded.process_type, 4)
         self.assertEqual(decoded.process_state, 80)
-        self.assertEqual(decoded.user_action, 0)
+        self.assertIsNone(decoded.user_action)
+        self.assertEqual(decoded.current_step_index, 0)
         self.assertEqual(decoded.state_fields[7], [b"-"])
 
     def test_decode_process_state(self) -> None:
@@ -528,7 +530,8 @@ class TestDeviceLogFixtureParsing(unittest.TestCase):
     def test_decode_user_action(self) -> None:
         msg = _make_mqtt_message("devices/logs/test-dev", self.payload)
         decoded = decode_device_log(msg)
-        self.assertEqual(decoded.user_action, 0)
+        self.assertIsNone(decoded.user_action)
+        self.assertEqual(decoded.current_step_index, 0)
 
     def test_decode_current_temperature(self) -> None:
         msg = _make_mqtt_message("devices/logs/test-dev", self.payload)
@@ -630,7 +633,8 @@ class TestLiveDeviceLogEnvelopeParsing(unittest.TestCase):
         self.assertEqual(self.decoded.current_state, 1)
         self.assertEqual(self.decoded.process_type, 4)
         self.assertEqual(self.decoded.process_state, 80)
-        self.assertEqual(self.decoded.user_action, 0)
+        self.assertIsNone(self.decoded.user_action)
+        self.assertEqual(self.decoded.current_step_index, 0)
         self.assertEqual(self.decoded.current_temperature, 19.2)
         self.assertEqual(self.decoded.target_temperature, 19.0)
         self.assertEqual(self.decoded.temp_control_power, -36.0)

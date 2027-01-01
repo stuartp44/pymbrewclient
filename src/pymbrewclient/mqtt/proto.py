@@ -81,7 +81,7 @@ Live broker messages wrap this telemetry message in an envelope with field 1
 import struct
 from datetime import datetime, timedelta, timezone
 
-from .enums import SensorType
+from .enums import ProcessPhase, ProcessState, ProcessType, SensorType
 from .models import DeviceLogMessage, MqttMessage
 
 # ---------------------------------------------------------------------------
@@ -222,6 +222,82 @@ def _unwrap_telemetry(raw: dict[int, list[object]]) -> tuple[dict[int, list[obje
     return decode_raw_fields(nested), True
 
 
+# Observed Craft contexts (process type, process state, phase) and action codes
+# in IT-002. Do not infer the meaning of zero for unknown states/firmware.
+_CRAFT_WAITING_ACTIONS = {
+    (0, 0, 0): {12},
+    (1, 6, 1): {15, 16},
+    (1, 7, 1): {7, 40},
+    (1, 16, 1): {18},
+    (1, 17, 1): {1, 19, 20, 45},
+    (1, 60, 4): {67},
+    (1, 70, 4): {11},
+    (2, 101, 11): {2},
+    (2, 108, 10): {37},
+}
+_CRAFT_ZERO_NEXT = {
+    (1, 6, 1): {6, 16},
+    (1, 7, 1): {1},
+    (1, 12, 1): {17},
+    (1, 16, 1): {7},
+    (1, 60, 4): {11},
+    (1, 65, 4): {11},
+    (2, 101, 11): {32},
+}
+
+
+def _craft_zero_deadline_status(msg: DeviceLogMessage) -> str | None:
+    """Classify observed Craft zero-countdown contexts without inventing time."""
+    if msg.decode_error or msg.seconds_until_next_action != 0:
+        return None
+    context = (msg.process_type, msg.process_state, msg.process_phase)
+    action = msg.user_action
+    next_action = msg.next_user_action
+    # Malformed fields must not be interpreted as absent.
+    if action is None and 10 in msg.state_fields or next_action is None and 28 in msg.telemetry_fields:
+        return None
+    if action in _CRAFT_WAITING_ACTIONS.get(context, ()):
+        return "action_required"
+    if action is None:
+        if next_action in _CRAFT_ZERO_NEXT.get(context, ()):
+            return "estimate_uncertain"
+        if next_action is None and context == (0, 0, 0):
+            return "not_scheduled"
+        if next_action is None and context == (1, 70, 4):
+            return "deadline_not_provided"
+    return None
+
+
+def _keg_ingredient_deadline_status(msg: DeviceLogMessage) -> str | None:
+    """Classify the observed Primary ingredient pause and acknowledgment.
+
+    Observed countdown is positive but frozen while waiting.
+    One acknowledgment frame retains state 82 before state 80 resumes.
+    Restrict this rule to the observed, unambiguous wire context.
+    """
+    if (
+        msg.decode_error
+        or msg.session_id is None
+        or msg.session_id <= 0
+        or (msg.process_type, msg.process_state, msg.process_phase) != (4, 82, 5)
+        or msg.seconds_until_next_action is None
+        or msg.seconds_until_next_action <= 0
+        or msg.next_user_action != 29
+        or msg.telemetry_fields.get(26) != [msg.seconds_until_next_action]
+        or msg.telemetry_fields.get(28) != [29]
+        or msg.state_fields.get(1) != [msg.current_state]
+        or msg.state_fields.get(2) != [4]
+        or msg.state_fields.get(3) != [82]
+        or msg.telemetry_fields.get(21) != [5]
+    ):
+        return None
+    if msg.current_state == 2 and msg.state_fields.get(10) == [4]:
+        return "action_required"
+    if msg.current_state == 1 and 10 not in msg.state_fields and msg.telemetry_fields.get(30) == [4]:
+        return "estimate_uncertain"
+    return None
+
+
 def decode_device_log(msg: MqttMessage) -> DeviceLogMessage:
     """Attempt to decode a ``devices/logs/`` MQTT message as a DeviceLog.
 
@@ -281,7 +357,8 @@ def decode_device_log(msg: MqttMessage) -> DeviceLogMessage:
             base.current_state = _first_varint(base.state_fields, 1)
             base.process_type = _first_varint(base.state_fields, 2)
             base.process_state = _first_varint(base.state_fields, 3)
-            base.user_action = _first_varint(base.state_fields, 8)
+            base.current_step_index = _first_varint(base.state_fields, 8)
+            base.user_action = _first_varint(base.state_fields, 10)
 
     try:
         base.measurements = _decode_measurements(telemetry)
@@ -293,8 +370,37 @@ def decode_device_log(msg: MqttMessage) -> DeviceLogMessage:
     base.machine_type = _first_varint(telemetry, 22)
     base.current_temperature = _first_float32(telemetry, 19)
     base.target_temperature = _first_float32(telemetry, 18)
+    base.next_user_action = _first_varint(telemetry, 28)
+    base.previous_user_action = _first_varint(telemetry, 30)
     base.seconds_until_next_action = _first_varint(telemetry, 26)
-    if base.device_timestamp is not None and base.seconds_until_next_action is not None:
-        base.next_action_at = base.device_timestamp + timedelta(seconds=base.seconds_until_next_action)
+    # IT-001B: in observed serving-temperature-control logs, explicit zero
+    # without a next or current action means no scheduled deadline. Do not
+    # generalize this to other phases, or to an explicitly encoded action 0.
+    base.next_action_deadline_suppressed = (
+        base.decode_error is None
+        and base.process_type == ProcessType.PROC_SERVING
+        and base.process_state == ProcessState.SERVING_TEMP_CONTROL_STATE
+        and base.process_phase == ProcessPhase.SERV_SERVING
+        and base.seconds_until_next_action == 0
+        and 28 not in telemetry
+        and 10 not in base.state_fields
+    )
+    if base.next_action_deadline_suppressed:
+        base.next_action_deadline_status = "not_scheduled"
+    else:
+        base.next_action_deadline_status = _keg_ingredient_deadline_status(base) or _craft_zero_deadline_status(base)
+        base.next_action_deadline_suppressed = base.next_action_deadline_status is not None
+    if (
+        base.device_timestamp is not None
+        and base.seconds_until_next_action is not None
+        and not base.next_action_deadline_suppressed
+    ):
+        try:
+            base.next_action_at = base.device_timestamp + timedelta(seconds=base.seconds_until_next_action)
+        except OverflowError:
+            # Keep raw countdown; an unrepresentable deadline is invalid telemetry.
+            # Preserve a more specific decode error if one was already recorded.
+            if base.decode_error is None:
+                base.decode_error = "Next action deadline out of datetime range"
 
     return base
