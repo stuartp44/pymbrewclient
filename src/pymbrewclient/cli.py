@@ -50,7 +50,6 @@ from rich.pretty import Pretty
 from pymbrewclient.client import BreweryClient, BreweryClientError
 from pymbrewclient.mqtt.enums import (
     MachineConnectionStatus,
-    MachineType,
     ProcessPhase,
     ProcessState,
     ProcessType,
@@ -150,8 +149,9 @@ def curate_device_log_output(msg: DeviceLogMessage) -> dict[str, object]:
         "user_action_name": _enum_name(msg.user_action, UserAction),
         "process_phase": msg.process_phase,
         "process_phase_name": _enum_name(msg.process_phase, ProcessPhase),
-        "machine_type": msg.machine_type,
-        "machine_type_name": _enum_name(msg.machine_type, MachineType),
+        "trubcontainer_present": msg.trubcontainer_present,
+        "pressure_relief_present": msg.pressure_relief_present,
+        "pressurizer_present": msg.pressurizer_present,
         "current_temperature": msg.current_temperature,
         "target_temperature": msg.target_temperature,
         "temp_control_power": msg.temp_control_power,

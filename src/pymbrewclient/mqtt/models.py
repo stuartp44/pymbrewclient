@@ -123,7 +123,7 @@ class DeviceLogMessage:
 
     user_action: int | None = None
     """
-    User-action state integer (nested state field 8, observed).
+    Current user-action integer (nested state field 10).
     See ``USER_ACTION_LABELS`` in the MiniBrew community docs.
     """
 
@@ -135,8 +135,9 @@ class DeviceLogMessage:
 
     machine_type: int | None = None
     """
-    Machine-type integer (telemetry field 22, observed).
-    Maps to ``MachineType`` values (0 = BASE, 1 = KEG).
+    Deprecated compatibility field. The device type cannot be decoded from
+    Log.22, which reports trub-container presence. The decoder leaves this
+    field unset; use independently obtained device metadata instead.
     """
 
     current_temperature: float | None = None
@@ -158,7 +159,8 @@ class DeviceLogMessage:
     next_action_at: datetime | None = None
     """
     Timezone-aware UTC datetime calculated from :attr:`device_timestamp` plus
-    :attr:`seconds_until_next_action`.
+    :attr:`seconds_until_next_action`, unless the observed serving context
+    indicates no scheduled deadline.
     """
 
     decode_error: str | None = None
@@ -195,6 +197,38 @@ class DeviceLogMessage:
     for typed access; all readings, including any IDs not present in
     :class:`SensorType`, are preserved here by their raw integer key.
     """
+
+    current_step_index: int | None = None
+    """Current step index (nested state field 8)."""
+
+    next_user_action: int | None = None
+    """Next user action (telemetry field 28)."""
+
+    previous_user_action: int | None = None
+    """Previous user action (telemetry field 30)."""
+
+    next_action_deadline_suppressed: bool = False
+    """True when an observed countdown context provides no usable absolute deadline.
+
+    Distinguishes intentional absence of a deadline from unavailable data.
+    The raw countdown remains unchanged.
+    """
+
+    next_action_deadline_status: str | None = None
+    """Derived deadline interpretation; raw fields remain independent.
+
+    None means no special interpretation. Values: not_scheduled,
+    action_required, estimate_uncertain, deadline_not_provided.
+    """
+
+    trubcontainer_present: bool | None = None
+    """Reported Log.22 flag, not independently verified physical presence."""
+
+    pressure_relief_present: bool | None = None
+    """Reported Log.23 flag; not evidence of pressure safety."""
+
+    pressurizer_present: bool | None = None
+    """Reported Log.27 flag, not independently verified physical presence."""
 
     def sensor(self, sensor_type: SensorType) -> float | None:
         """Return the measurement for *sensor_type*, or ``None`` if absent.
