@@ -281,7 +281,8 @@ def decode_device_log(msg: MqttMessage) -> DeviceLogMessage:
             base.current_state = _first_varint(base.state_fields, 1)
             base.process_type = _first_varint(base.state_fields, 2)
             base.process_state = _first_varint(base.state_fields, 3)
-            base.user_action = _first_varint(base.state_fields, 8)
+            base.current_step_index = _first_varint(base.state_fields, 8)
+            base.user_action = _first_varint(base.state_fields, 10)
 
     try:
         base.measurements = _decode_measurements(telemetry)
@@ -293,6 +294,8 @@ def decode_device_log(msg: MqttMessage) -> DeviceLogMessage:
     base.machine_type = _first_varint(telemetry, 22)
     base.current_temperature = _first_float32(telemetry, 19)
     base.target_temperature = _first_float32(telemetry, 18)
+    base.next_user_action = _first_varint(telemetry, 28)
+    base.previous_user_action = _first_varint(telemetry, 30)
     base.seconds_until_next_action = _first_varint(telemetry, 26)
     if base.device_timestamp is not None and base.seconds_until_next_action is not None:
         base.next_action_at = base.device_timestamp + timedelta(seconds=base.seconds_until_next_action)

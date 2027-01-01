@@ -123,7 +123,7 @@ class DeviceLogMessage:
 
     user_action: int | None = None
     """
-    User-action state integer (nested state field 8, observed).
+    Current user-action integer (nested state field 10).
     See ``USER_ACTION_LABELS`` in the MiniBrew community docs.
     """
 
@@ -195,6 +195,15 @@ class DeviceLogMessage:
     for typed access; all readings, including any IDs not present in
     :class:`SensorType`, are preserved here by their raw integer key.
     """
+
+    current_step_index: int | None = None
+    """Current step index (nested state field 8)."""
+
+    next_user_action: int | None = None
+    """Next user action (telemetry field 28)."""
+
+    previous_user_action: int | None = None
+    """Previous user action (telemetry field 30)."""
 
     def sensor(self, sensor_type: SensorType) -> float | None:
         """Return the measurement for *sensor_type*, or ``None`` if absent.
